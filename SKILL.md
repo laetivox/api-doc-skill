@@ -1,114 +1,99 @@
 ---
-name: java-api-doc
-description: This skill should be used when generating or updating customer-facing API documentation for Spring Boot / Spring MVC projects from source Javadoc, or when auditing and repairing Javadoc completeness before publishing an API doc. It defines the @apiScope / @apiName / @apiDesc Javadoc contract, lints controllers and DTOs, and emits a standardized Markdown API document with request/response field tables, JSON examples, optional push payload structures, error codes and a quick-reference index.
+name: api-doc
+description: This skill should be used when generating, updating or auditing customer-facing API documentation for a backend service in any stack (Java/Spring, Node/NestJS/Express, Python/FastAPI/Django/Flask, Go, .NET, PHP/Laravel, Ruby...). It defines a stack-independent documentation contract (scope/name/description markers plus field-level descriptions in source), enforces a completeness gate before publishing, and emits a standardized Markdown API document with request/response field tables, examples, optional push/webhook payloads, error codes and a quick-reference index. Bundled scripts automate both steps for Java/Spring projects.
 ---
 
-# Java API Doc Generator
+# API Doc Generator
 
 ## Purpose
 
-Turn Java source (Spring MVC controllers + DTOs) into a customer-facing Markdown API document, with a lint gate that guarantees every documented field and parameter has a Javadoc source. Never invent business rules: Javadoc and code are the only facts.
+Turn backend source code (routes + request/response models) into a customer-facing Markdown API document. The only facts are the source comments and the code itself — never invent business rules, ranges, enum values or error codes.
 
-The two scripts are project-agnostic. Every project difference (source layout, controller package, response envelope, auth header, push topics, error-code source, sample values) lives in `api-doc.config.json`, never in the scripts.
+The workflow is stack-independent: the contract lives in source comments, the gate is a checklist executed by the agent over the codebase, and the output format is one standard. For Java/Spring the bundled scripts automate lint and generation; other stacks follow the same workflow manually (see `references/stack-recipes.md` for per-stack scanning recipes).
 
 ## When to Use
 
 Use when asked to:
 
-- Produce or refresh an interface/API document (通用接口文档, 开放接口文档, 客户接口文档) for a Spring Boot / Spring MVC project.
-- Add or repair Javadoc for controllers, inputs, outputs, or push payloads.
-- Audit whether Javadoc coverage is complete before releasing a document.
-- Generate client-facing field tables and examples from code.
+- Produce or refresh an interface/API document (通用接口文档, 开放接口文档, 客户接口文档) for a backend service.
+- Add or repair the doc comments that feed that document.
+- Audit whether documentation coverage is sufficient before publishing an API doc.
 
-Do not use for OpenAPI/Swagger annotation generation, or for non-Spring projects without adapting the parser.
+Do not use for authoring OpenAPI/Swagger annotations (a different artifact), or for documenting internal-only admin APIs unless a customer-facing document is really requested.
+
+## Non-negotiable Rules
+
+1. Code and source comments are the only facts. Anything that cannot be confirmed from them is written as `待确认`.
+2. Every endpoint, parameter and field that appears in the document must have a source comment. Missing comment → fix the comment, not the document.
+3. Customer documents never expose class/module names, package names, framework names, internal service names or internal jargon.
+4. Publish only after the completeness gate (step 3) reports zero errors and the leakage check (step 5) passes.
 
 ## Workflow
 
-### 1. Adapt the configuration (do this before anything else)
+### 0. Detect the stack and the API surface
 
-Copy `scripts/*.py` into the target repository (e.g. `scripts/`) and put a filled `api-doc.config.json` at the repo root (template: `assets/api-doc.config.json`).
+Identify: language + framework, route definitions, request/response models, serialization rules (wire names, date formats), auth mechanism, error-code source, and whether async push/webhook payloads exist. `references/stack-recipes.md` has concrete recipes per stack.
 
-| Key | Meaning | Typical value |
-|---|---|---|
-| `src` / `srcRoots` | Java source roots. `srcRoots` wins; if `src` is missing, `*/src/main/java` is scanned (multi-module) | `"src/main/java"` / `["a/src/main/java"]` |
-| `controllerIncludes` | Path keywords used **only** to catch controllers with no `@RestController`/`@Controller` annotation | `["controller", "web"]` |
-| `scope` / `scopes` | Which `@apiScope` value this document collects; `scopes` is the legal value set | `"common"` / `["common","customer"]` |
-| `title` / `intro` / `version` / `output` | Document identity and output path (`version` empty → git tag) | 见模板 |
-| `apiPrefix` / `controllerOrder` | Common path prefix (prose only) and controller ordering | `"/open-api"` |
-| `responseType` / `pageType` | Response envelope and page wrapper class names; empty → auto-detected from source | `"ApiResponse"` / `"PageResult"` |
-| `pageListField` / `pageParams` / `pageStart` / `defaultVerb` | Page list field name, pagination parameter names, first page index, verb for method-level `@RequestMapping` without `method =` | `dataList`, `pageNum`, `showNum`, `GET` |
-| `auth.header` / `intro` / `valueHint` / `note` | Auth header name, prose, placeholder shown in samples | `Authorization` |
-| `extraTypes` | Outward-facing types not referenced by any controller signature (push payloads) | `["OrderPushPayload"]` |
-| `pushTopics` | Push topics as `[code, 名称, 说明, payload类名]`; empty → "不涉及消息推送" | 见模板 |
-| `pushTypeField` | Field carrying the topic name inside the payload | `typeName` |
-| `specialSamples` / `nameSamples` | Pin sample values by field name / lower-case field name | `{"callbackUrl": "https://..."}` |
-| `sampleYear` / `envelopeSamples` | Year used in date samples; override envelope sample fields | `2026`, `{"message":"success"}` |
-| `errorCodeFiles` / `errorCodePattern` / `errorCodePrefixes` / `errorCodeNote` | Where error codes come from and which ranges to publish | 见模板 |
-| `scopeDesc` / `boundaryNotes` | Scope sentence and extra "out of scope" bullets | 见模板 |
-| `internalMarkers` / `internalRemarkTags` | Blacklist regex for internal identifiers; comment prefixes to strip from customer text | 见模板 |
-| `moduleLabelStrip` | Regex stripped from the front of controller class comments when building module labels | `^v\\d+\\s*` |
+Write down a short plan before editing: which files hold routes, which hold models, how JSON names are produced, how the response envelope is shaped.
 
-Minimum you must fill for a new project: `title`, `src`/`srcRoots`, `scope`, `responseType`, `pageType`, `auth`.
+### 1. Fix the document scope
 
-### 2. Inventory and repair Javadoc
+Decide what belongs to this document and record the rule:
 
-Run the linter first, then fix every error before writing any prose:
+- scope value(s) — e.g. `common` (通用接口) / `customer` (客户专用);
+- discovery rule — prefer a scope marker on each route (see step 2); if the codebase must not be touched, use an explicit route allowlist instead and say so in the document's 内容边界.
 
-```bash
-python scripts/javadoc_lint.py            # Windows 用 python；macOS/Linux 用 python3
-python scripts/javadoc_lint.py --root . --config api-doc.config.json --scope common
+### 2. Establish the contract in source
+
+Full contract and per-language syntax: `references/doc-contract.md`. In short, every in-scope route carries three markers — scope (required), name (required), description (optional, falls back to the comment body) — and every field of every request/response model carries a description **above the declaration** (trailing line comments don't count).
+
+```java
+/**
+ * 分页查询订单
+ *
+ * @param input 查询条件：商户ID必填，时间范围可选
+ * @return 订单分页数据，按创建时间倒序
+ * @apiName 查询订单列表
+ * @apiDesc 按商户与时间范围分页查询订单
+ * @apiScope common
+ */
 ```
 
-The linter walks each in-scope controller (recognized by `@RestController` / `@Controller`, not by package name), follows its request/response types recursively (fields only), and reports:
+The same three markers expressed in JSDoc / Python docstrings / Go comments / C# XML docs / PHP DocBlocks are tabulated in `references/doc-contract.md`.
 
-- missing class Javadoc on controllers and DTOs;
-- missing method Javadoc, missing `@apiName`;
-- `@apiScope` missing / duplicated / value not in `scopes`;
-- `@param` names not matching the signature exactly (missing or extra);
-- missing `@return` on non-void methods;
-- DTO fields without Javadoc above the declaration, or documented with trailing `//`.
+### 3. Inventory and repair (gate 1)
 
-Supported route annotations: `@GetMapping/@PostMapping/@PutMapping/@DeleteMapping/@PatchMapping` and method-level `@RequestMapping` (verb from `method = RequestMethod.X`, otherwise `defaultVerb`).
+Enumerate every in-scope endpoint, then walk endpoint comment → params → request model → response model → nested models. Report and fix:
 
-Repair rules are in `references/javadoc-conventions.md`. Keep edits to comments only — never change annotations, signatures, field names or logic, and never invent enum values, ranges or error codes.
+- missing endpoint comment, name marker, or scope marker (duplicated / outside the legal set);
+- `param` descriptions missing or not matching the real parameter names;
+- missing return description on non-void endpoints;
+- model classes without a class comment, fields without an above-declaration comment.
 
-### 3. Lint until clean
+Repair comments only — never change signatures, annotations, field names, serialization settings or logic. Repeat until the inventory reports 0 errors.
 
-Re-run until the report shows `错误 0`. The exit code is non-zero on errors, so it can gate CI. If a field genuinely cannot be explained from code or existing docs, write `待确认` rather than guessing. If the report says no controller was found, fix `src`/`srcRoots`/`controllerIncludes`/`scope` before proceeding.
+For Java/Spring run `python scripts/javadoc_lint.py` instead of doing this by hand (`references/java-spring.md`).
 
 ### 4. Generate the document
 
-```bash
-python scripts/gen_api_doc.py [--out docs/api-doc.md] [--scope customer]
-```
+Follow `references/doc-structure.md` exactly: section skeleton, the fixed four-part block per endpoint, dotted-path tables for nested objects, example derivation order, pagination, push payloads, error codes, quick-reference index.
 
-The generator resolves route paths from `@RequestMapping`/`@*Mapping`, unwraps the configured response envelope (`responseType` / `pageType`, auto-detected when omitted), expands DTO fields by dotted path, honours `@JsonProperty` / `@JSONField` wire names, and derives examples from `@Pattern`, enum-style `@ApiModelProperty` values, documented date formats and field defaults.
+Keep one canonical file per document scope and regenerate after every comment change so document and code never drift.
 
-Output structure, table columns and example-derivation rules are specified in `references/doc-structure.md`.
+For Java/Spring, `python scripts/gen_api_doc.py` emits the file from the Javadoc contract.
 
-### 5. Guard against leakage
+### 5. Guard against leakage (gate 2)
 
-The generator self-checks before writing: section counts, required tables, Python null leakage, and an internal-identifier blacklist (`internalMarkers`, default: `Controller`, `ServiceImpl`, `*VO`, `*DTO`, `*Enum`, `Feign`, `@apiScope`, `@apiName`, `@apiDesc`). If the check fails, fix the Javadoc or tune `internalMarkers`/`internalRemarkTags`; never relax the check just to publish.
-
-Also review for development jargon in Javadoc that reaches customers (for example 懒加载, 兜底, 下游, 网关, 消息队列, 序列化) and rewrite it in business terms.
+Scan the generated text for: type/file names ending in Controller/Service/VO/DTO/Enum (or stack equivalents such as Schema/Serializer/Handler), source markers (`@apiScope`, `@apiName`, ...), package/module names, framework names, internal service or middleware names, and development jargon (懒加载, 兜底, 下游, 网关, 消息队列, 序列化, cache, serializer, DTO...). Rewrite in business terms.
 
 ### 6. Verify and iterate
 
-Spot-check at least: the overview table (names, paths), one paged interface (pagination fields), one nested object interface (dotted paths), the push payload section (wire names such as `@JsonProperty` renames), and the error-code table. Regenerate after every Javadoc change so the doc and code never drift.
-
-## Adapting to a New Project (checklist)
-
-1. `api-doc.config.json`: point `src`/`srcRoots` at the Java roots; set `responseType` / `pageType` / `pageListField` / `pageParams` to the project's own envelope names.
-2. Run the linter; the first run tells you which classes it treats as controllers and how large the type closure is.
-3. Add `@apiScope` / `@apiName` / `@apiDesc` to the route methods that belong in this document (see `references/javadoc-conventions.md`).
-4. Register push payload classes in `extraTypes` + `pushTopics`; they are invisible otherwise.
-5. Fill `auth`, `specialSamples` / `nameSamples`, and `errorCodeFiles` / `errorCodePrefixes` to match the project.
-6. Generate, spot-check, then wire `python scripts/javadoc_lint.py` into CI as a gate.
+Spot-check at least: the overview table (names + paths), one paged endpoint (pagination fields), one nested-object endpoint (dotted paths), one push/webhook payload (wire names), the error-code table, and one request example that is copy-pastable. Regenerate after every change.
 
 ## Bundled Resources
 
-- `scripts/javadoc_lint.py` — Javadoc completeness linter; config-driven, exits non-zero on errors.
-- `scripts/gen_api_doc.py` — Markdown API document generator with built-in self-check; imports `javadoc_lint` for parsing.
-- `references/javadoc-conventions.md` — required tag contract, field documentation rules, do/don't examples, scope classification.
-- `references/doc-structure.md` — output document standard: sections, tables, type mapping, example derivation, quality checklist.
-- `assets/api-doc.config.json` — configuration template with every supported key.
+- `references/doc-contract.md` — stack-independent documentation contract: markers, field rules, enum/sample derivation, wire names, per-language syntax.
+- `references/doc-structure.md` — output standard: sections, tables, examples, desensitization, delivery checklist.
+- `references/stack-recipes.md` — how to find routes, models, required fields, wire names and error codes in Spring Boot, NestJS/Express, FastAPI/Django/Flask, Go, .NET, Laravel.
+- `references/java-spring.md` — Java/Spring accelerator: script usage, full configuration reference, limitations.
+- `scripts/javadoc_lint.py`, `scripts/gen_api_doc.py`, `assets/api-doc.config.json` — optional automation for Java/Spring only; other stacks ignore them.
