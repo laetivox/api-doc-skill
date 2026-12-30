@@ -5,7 +5,10 @@
   "srcRoots": [],
   "controllerIncludes": [],
   "scope": "common",
-  "scopes": ["common", "customer"],
+  "scopes": [
+    "common",
+    "customer"
+  ],
   "scopeDesc": "面向全部客户",
   "apiPrefix": "",
   "output": "docs/api-doc.md",
@@ -13,11 +16,27 @@
   "defaultVerb": "GET",
   "controllerOrder": [],
   "responseType": "",
-  "responseTypePatterns": ["^ApiResponse$", "^ApiResult$", "^Result$", "^R$", "^Response$", "Response$"],
+  "responseTypePatterns": [
+    "^ApiResponse$",
+    "^ApiResult$",
+    "^Result$",
+    "^R$",
+    "^Response$",
+    "Response$"
+  ],
   "pageType": "",
-  "pageTypePatterns": ["^PageResponse$", "^PageResult$", "^PageInfo$", "^PageData$", "^Page$"],
+  "pageTypePatterns": [
+    "^PageResponse$",
+    "^PageResult$",
+    "^PageInfo$",
+    "^PageData$",
+    "^Page$"
+  ],
   "pageListField": "dataList",
-  "pageParams": ["pageNum", "showNum"],
+  "pageParams": [
+    "pageNum",
+    "showNum"
+  ],
   "pageStart": 1,
   "auth": {
     "header": "Authorization",
@@ -32,12 +51,26 @@
   "nameSamples": {},
   "sampleYear": 0,
   "envelopeSamples": {},
-  "errorCodeFiles": ["ExceptionEnum.java", "ResultCode.java", "ErrorCode.java"],
+  "errorCodeFiles": [
+    "ExceptionEnum.java",
+    "ResultCode.java",
+    "ErrorCode.java"
+  ],
   "errorCodePattern": "^\\s*[A-Za-z_]\\w*\\s*\\(\\s*\"(\\d+)\"\\s*,\\s*\"([^\"]+)\"",
   "errorCodePrefixes": [],
   "errorCodeNote": "",
   "boundaryNotes": [],
   "internalMarkers": "Controller|ServiceImpl|\\b\\w+VO\\b|\\b\\w+DTO\\b|\\b\\w+Enum\\b|Feign|@apiScope|@apiName|@apiDesc",
   "internalRemarkTags": [],
-  "moduleLabelStrip": ""
+  "moduleLabelStrip": "",
+  "organization": [],
+  "organizationNote": "",
+  "organizationTail": "",
+  "datasets": [],
+  "identifiers": [],
+  "pushRules": [],
+  "pushCallbackVerify": [],
+  "retryPolicy": [],
+  "checklist": [],
+  "faq": []
 }

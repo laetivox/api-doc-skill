@@ -78,6 +78,8 @@ For Java/Spring run `python scripts/javadoc_lint.py` instead of doing this by ha
 
 Follow `references/doc-structure.md` exactly: section skeleton, the fixed four-part block per endpoint, dotted-path tables for nested objects, example derivation order, pagination, push payloads, error codes, quick-reference index.
 
+Optional sections are configuration-driven (omit the key and the section is dropped, chapter numbers shift up): `organization` (接口组织方式), `auth.headers` / `auth.signature` (签名约定), `datasets` / `identifiers` (数据集与字段字典), `pushRules` / `pushCallbackVerify` (投递规则与回调验签), `retryPolicy` (重试策略), `checklist` (联调清单), `faq` (常见问题). The config keys and shapes are tabulated in `references/java-spring.md`.
+
 Keep one canonical file per document scope and regenerate after every comment change so document and code never drift.
 
 For Java/Spring, `python scripts/gen_api_doc.py` emits the file from the Javadoc contract.

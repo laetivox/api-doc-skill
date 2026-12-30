@@ -57,8 +57,19 @@ DEFAULT_CONFIG = {
     # —— 认证（按项目实际鉴权方式填写）——
     "auth": {},
     # —— 推送 ——
-    "pushTopics": [],                 # [code, 主题名, 说明, payload 类名]
+    "pushTopics": [],                 # [code, 主题名, 说明, payload 类名] 或扩展 8 元组
     "pushTypeField": "typeName",
+    "pushRules": [],                  # 6.x 订阅与投递规则（Markdown 行，原样输出）
+    "pushCallbackVerify": [],         # 6.x 回调验签（Markdown 行，原样输出）
+    # —— 可选章节：未配置则整节不产出 ——
+    "organization": [],               # 1.4 接口组织方式：[[形态, 接口, 数据集参数, 说明], ...]
+    "organizationNote": "",           # 1.4 表前说明文字
+    "organizationTail": "",           # 1.4 表后说明文字
+    "datasets": [],                   # 5.x 数据集与字段字典：[{id, name, desc, kind, fields|model, ...}]
+    "identifiers": [],                # 5.x.2 标识约定：[[标识, 稳定性与用途], ...]
+    "retryPolicy": [],                # 7.1 重试策略：[[场景, 约定], ...]
+    "checklist": [],                  # 联调清单：[{title, intro, rows: [[编号, 场景, 预期], ...]}, ...]
+    "faq": [],                        # 常见问题：[[问题, 回答], ...]
     # —— 示例值 ——
     "specialSamples": {},             # 按字段名固定示例值（优先于一切推导）
     "nameSamples": {},                # 按字段名（小写）固定示例值，如 {"orderno": "..."}

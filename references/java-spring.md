@@ -49,14 +49,38 @@ python scripts/gen_api_doc.py --out docs/api-doc.md
 | `responseType` / `responseTypePatterns` | 统一响应包装类；空则按命名模式自动探测 |
 | `pageType` / `pageTypePatterns` | 分页包装类；空则自动探测 |
 | `pageListField` / `pageParams` / `pageStart` / `defaultVerb` | 列表字段名、翻页参数名、起始页码、`@RequestMapping` 缺省动词 |
-| `auth` | `header` / `intro` / `valueHint` / `note`，控制认证章节与示例报文头 |
-| `extraTypes` / `pushTopics` / `pushTypeField` | 推送结构检查范围、文档章节（`[code, 名称, 说明, payload类名]`）、主题字段名 |
+| `auth` | `header` / `intro` / `valueHint` / `note`，控制认证章节与示例报文头；可选 `headers`（`[[请求头, 必填, 说明], ...]`）、`signature`（`[[项, 约定], ...]`）、`signatureNote`（Markdown 行）补充签名约定 |
+| `extraTypes` / `pushTopics` / `pushTypeField` | 推送结构检查范围、文档章节、主题字段名。`pushTopics` 每项为 `[code, 名称, 说明, payload类名]`，或扩展 8 元组 `[code, 名称, 说明, payload类名, 报文形态, 触发时机, 单报文上限, 幂等键]`（扩展形态下 6.1 表格多出后四列） |
+| `pushRules` / `pushCallbackVerify` | 6.x 订阅与投递规则、6.x 回调验签：Markdown 行数组，原样输出；不配置则不出这两节 |
+| `organization` / `organizationNote` / `organizationTail` | 1.4 接口组织方式：`[[形态, 接口, 数据集参数, 说明], ...]` 与表前/表后说明 |
+| `datasets` | 5.x 数据集与字段字典：`[{id, name, desc, kind, fields|model, semanticNotes, ...}]`，见下 |
+| `identifiers` | 5.x.2 标识约定：`[[标识, 稳定性与用途], ...]` |
+| `retryPolicy` | 7.1 重试策略：`[[场景, 约定], ...]` |
+| `checklist` | 联调清单：`[{title, intro, rows: [[编号, 场景, 预期], ...]}, ...]`，每个分组一节 |
+| `faq` | 常见问题：`[[问题, 回答], ...]`，输出为「**问：问题**」+ 回答段 |
 | `specialSamples` / `nameSamples` / `sampleYear` / `envelopeSamples` | 固定示例值（按字段名/小写字段名）、示例年份、外层包装示例覆盖 |
 | `errorCodeFiles` / `errorCodePattern` / `errorCodePrefixes` / `errorCodeNote` | 错误码来源文件、提取正则、收录码段、章节说明 |
 | `scopeDesc` / `boundaryNotes` | 范围描述句、"内容边界"补充条目 |
 | `internalMarkers` / `internalRemarkTags` / `moduleLabelStrip` | 泄露黑名单正则、需从客户文案中剔除的备注前缀、模块名前缀剥离正则 |
 
 换项目必须填：`title`、`src`/`srcRoots`、`scope`、`responseType`、`pageType`、`auth`。
+
+### 3.1 数据集与字段字典（`datasets`）
+
+`datasets` 配置后，在接口详情末尾输出「5.x 数据集与字段字典」：先出数据集清单（资源型 / 指标型），再出标识约定（配了 `identifiers` 时），然后每个数据集一节字段表。每个数据集对象：
+
+| 键 | 说明 |
+|---|---|
+| `id` | 数据集标识，如 `dept`、`hazard_history` |
+| `name` | 中文名称 |
+| `desc` | 一句话说明（清单表用） |
+| `kind` | `resource`（默认）或 `metric`；`metric` 必填 `form` / `pull` / `push` 三列 |
+| `fields` | 显式字段表 `[[字段, 类型, 说明], ...]`；适合 Java `record` 等解析不到字段的模型 |
+| `model` | 源码类型名，脚本按 Javadoc 展开字段（`fields` 优先于 `model`）；嵌套结构自动按点号路径展开 |
+| `intro` | 该数据集字段表之前的说明段落 |
+| `semanticNotes` | 字段语义注意表 `[[字段, 易误解为, 实际含义], ...]` |
+
+只有字段表或 `semanticNotes` 的数据集才会单独成节；指标型只在清单表出现。
 
 ## 4. Javadoc 契约速览
 

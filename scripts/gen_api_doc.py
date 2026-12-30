@@ -88,6 +88,15 @@ PAGE_PARAMS: list[str] = []
 PAGE_START = 1
 INTERNAL_MARKERS = re.compile(r"")
 INTERNAL_REMARK_TAGS: list[str] = []
+# ---- 可选章节（全部由配置驱动；未配置则整节省略，不产出空表）----
+ORGANIZATION: list = []        # 1.4 接口组织方式：[[形态, 接口, 数据集参数, 说明], ...]
+DATASETS: list = []            # 5.x 数据集与字段字典：[{id, name, desc, kind, model|fields, ...}, ...]
+IDENTIFIERS: list = []         # 5.x.2 标识约定：[[标识, 稳定性与用途], ...]
+PUSH_RULES: list[str] = []     # 6.x 订阅与投递规则（Markdown 行，原样输出）
+PUSH_VERIFY: list[str] = []    # 6.x 回调验签（Markdown 行，原样输出）
+RETRY_POLICY: list = []        # 7.1 重试策略：[[场景, 策略], ...]
+CHECKLIST: list = []           # 九、联调清单：[{title, rows: [[编号, 场景, 预期], ...]}, ...]
+FAQ: list = []                 # 十、常见问题：[[问题, 回答], ...]
 
 INDEX: dict[str, list[JavaClass]] = {}
 RAW: list[tuple[Path, str]] = []
@@ -99,6 +108,8 @@ def reload_config() -> None:
     global SAMPLE_YEAR, PUSH_TOPICS, TITLE, ERROR_CODE_PREFIXES, ERROR_CODE_FILES
     global ERROR_CODE_PATTERN, AUTH, PAGE_LIST_FIELD, PAGE_PARAMS, PAGE_START
     global INTERNAL_MARKERS, INTERNAL_REMARK_TAGS
+    global ORGANIZATION, DATASETS, IDENTIFIERS, PUSH_RULES, PUSH_VERIFY
+    global RETRY_POLICY, CHECKLIST, FAQ
     cfg = jl.CONFIG
     API_PREFIX = cfg.get("apiPrefix", "")
     CONTROLLER_ORDER = list(cfg.get("controllerOrder") or [])
@@ -120,6 +131,14 @@ def reload_config() -> None:
         or r"Controller|ServiceImpl|\b\w+VO\b|\b\w+DTO\b|\b\w+Enum\b|Feign|@apiScope|@apiName|@apiDesc"
     )
     INTERNAL_REMARK_TAGS = list(cfg.get("internalRemarkTags") or [])
+    ORGANIZATION = list(cfg.get("organization") or [])
+    DATASETS = list(cfg.get("datasets") or [])
+    IDENTIFIERS = list(cfg.get("identifiers") or [])
+    PUSH_RULES = list(cfg.get("pushRules") or [])
+    PUSH_VERIFY = list(cfg.get("pushCallbackVerify") or [])
+    RETRY_POLICY = list(cfg.get("retryPolicy") or [])
+    CHECKLIST = list(cfg.get("checklist") or [])
+    FAQ = list(cfg.get("faq") or [])
 
 
 # --------------------------------------------------------------------------- #
@@ -417,6 +436,31 @@ def response_rows(return_type: str) -> list:
     return rows
 
 
+def dataset_field_rows(dataset: dict) -> list:
+    """数据集字段表：优先用配置里显式的 fields，其次按 model 指定的源码类型展开。"""
+    rows: list = []
+    if dataset.get("fields"):
+        for field in dataset["fields"]:
+            if isinstance(field, (list, tuple)):
+                rows.append((field[0], field[1] if len(field) > 1 else "",
+                             field[2] if len(field) > 2 else ""))
+            else:
+                rows.append((field.get("name", ""), field.get("type", ""), field.get("desc", "")))
+        return rows
+    model = dataset.get("model")
+    if not model:
+        return rows
+    for f in resolve_fields(model):
+        key = wire_name(f)
+        rows.append((key, display_type(f.type), doc_text(f.doc)))
+        element = element_of(f.type)
+        if element and is_object(element):
+            rows.extend(expand_response_rows(f"{key}[].", element))
+        elif is_object(f.type):
+            rows.extend(expand_response_rows(f"{key}.", f.type))
+    return rows
+
+
 def request_rows(method: JavaMethod) -> list:
     _, tags = parse_doc(method.doc or "")
     param_docs = {v.split()[0]: " ".join(v.split()[1:]) for v in tags.get("param", []) if v.split()}
@@ -608,10 +652,12 @@ def error_codes() -> list[tuple[str, str]]:
 # --------------------------------------------------------------------------- #
 # Markdown
 # --------------------------------------------------------------------------- #
-def code_ranges(codes: list[int]) -> str:
-    """[3,4,5,6,8,9] -> "3~6、8~9"。"""
+def code_ranges(codes: list) -> str:
+    """[3,4,5,6,8,9] -> "3~6、8~9"；非数字主题标识（如数据集名）用顿号原样连接。"""
     if not codes:
         return ""
+    if any(not isinstance(code, int) for code in codes):
+        return "、".join(f"`{code}`" for code in codes)
     parts: list[str] = []
     start = prev = codes[0]
     for code in codes[1:] + [None]:
@@ -656,6 +702,33 @@ def auth_hint() -> str:
     return str(AUTH.get("valueHint") or "<您的凭据>")
 
 
+CN_DIGITS = "零一二三四五六七八九"
+
+
+def cn_number(n: int) -> str:
+    """序号转中文数字：1 -> 一，10 -> 十，11 -> 十一，21 -> 二十一。"""
+    if n <= 10:
+        return "十" if n == 10 else CN_DIGITS[n]
+    if n < 20:
+        return "十" + CN_DIGITS[n - 10]
+    tens, ones = divmod(n, 10)
+    return CN_DIGITS[tens] + "十" + (CN_DIGITS[ones] if ones else "")
+
+
+def md_lines(items) -> list[str]:
+    """配置里的 Markdown 片段（字符串或字符串数组）统一转成行列表。"""
+    out: list[str] = []
+    for item in items or []:
+        if isinstance(item, str):
+            out.extend(item.splitlines() or [""])
+        elif isinstance(item, (list, tuple)):
+            for part in item:
+                out.extend(str(part).splitlines())
+        else:
+            out.append(str(item))
+    return out
+
+
 def build(out_path: Path) -> None:
     global INDEX, RAW, RESPONSE_TYPE, PAGE_TYPE
     INDEX, RAW = index_project()
@@ -683,6 +756,16 @@ def build(out_path: Path) -> None:
     lines: list[str] = []
     add = lines.append
 
+    # 章节编号随可选章节有无而变化：先决定顺序，再按顺序取中文序号。
+    chapter_names = ["文档说明", "接入说明", "统一响应结构", "接口总览", "接口详情", "推送与回调",
+                     "错误码", "调用示例"]
+    if CHECKLIST:
+        chapter_names.append("联调清单")
+    if FAQ:
+        chapter_names.append("常见问题")
+    chapter_names.append("接口速查表")
+    ch = {name: f"{cn_number(i + 1)}、{name}" for i, name in enumerate(chapter_names)}
+
     add(f"# {TITLE}")
     add("")
     add(f"> 文档版本：{version()}　｜　生成日期：{date.today().isoformat()}　｜　来源：源码 Javadoc 自动生成")
@@ -692,14 +775,14 @@ def build(out_path: Path) -> None:
     add("")
     add("## 目录")
     add("")
-    for title in ("一、文档说明", "二、接入说明", "三、统一响应结构", "四、接口总览", "五、接口详情",
-                  "六、推送数据结构", "七、错误码", "八、调用示例", "九、接口速查表"):
+    for name in chapter_names:
+        title = ch[name]
         anchor = re.sub(r"[^\w\u4e00-\u9fff-]", "", title).lower()
         add(f"- [{title}](#{anchor})")
     add("")
 
     # 一、文档说明
-    add("## 一、文档说明")
+    add(f"## {ch['文档说明']}")
     add("")
     add("### 1.1 适用范围")
     add("")
@@ -726,16 +809,31 @@ def build(out_path: Path) -> None:
     add("| 默认值 | 字段注释中标注 `（默认 x）` 的为未传时的取值 |")
     add("| 空值 | 查询响应中值为 `null` 的字段原样返回；推送报文中值为 `null` 的字段不出现 |")
     add("")
+    if ORGANIZATION or jl.CONFIG.get("organizationNote"):
+        add("### 1.4 接口组织方式")
+        add("")
+        if jl.CONFIG.get("organizationNote"):
+            add(str(jl.CONFIG["organizationNote"]))
+            add("")
+        if ORGANIZATION:
+            rows = [tuple(row) if isinstance(row, (list, tuple)) else
+                    (row.get("form", ""), row.get("api", ""), row.get("datasets", ""), row.get("note", ""))
+                    for row in ORGANIZATION]
+            add("\n".join(table(["形态", "接口", "数据集参数", "说明"], rows)))
+            add("")
+        if jl.CONFIG.get("organizationTail"):
+            add(str(jl.CONFIG["organizationTail"]))
+            add("")
 
     # 二、接入说明
-    add("## 二、接入说明")
+    add(f"## {ch['接入说明']}")
     add("")
     add("### 2.1 接入地址")
     add("")
     if API_PREFIX:
-        add(f"所有接口统一前缀 `{API_PREFIX}`，请求方法与完整路径见「四、接口总览」。")
+        add(f"所有接口统一前缀 `{API_PREFIX}`，请求方法与完整路径见「{ch['接口总览']}」。")
     else:
-        add("请求方法与完整路径见「四、接口总览」。")
+        add(f"请求方法与完整路径见「{ch['接口总览']}」。")
     add("")
     add("### 2.2 认证方式")
     add("")
@@ -748,11 +846,26 @@ def build(out_path: Path) -> None:
     if AUTH.get("note"):
         add(AUTH["note"])
         add("")
+    if AUTH.get("headers"):
+        header_rows = [tuple(row) if isinstance(row, (list, tuple)) else
+                       (row.get("name", ""), row.get("required", ""), row.get("desc", ""))
+                       for row in AUTH["headers"]]
+        add("\n".join(table(["请求头", "必填", "说明"], header_rows)))
+        add("")
+    if AUTH.get("signature"):
+        sig_rows = [tuple(row) if isinstance(row, (list, tuple)) else
+                    (row.get("item", ""), row.get("value", ""))
+                    for row in AUTH["signature"]]
+        add("\n".join(table(["项", "约定"], sig_rows)))
+        add("")
+    if AUTH.get("signatureNote"):
+        add("\n".join(md_lines(AUTH["signatureNote"])))
+        add("")
     add("### 2.3 请求约定")
     add("")
     add("| 项目 | 约定 |")
     add("|---|---|")
-    add("| 请求方法 | 以「四、接口总览」为准；除个别接口使用 URL 查询参数外，参数均通过请求体传递 |")
+    add(f"| 请求方法 | 以「{ch['接口总览']}」为准；除个别接口使用 URL 查询参数外，参数均通过请求体传递 |")
     add("| 请求体 | JSON，`Content-Type: application/json` |")
     add("| 编码 | UTF-8 |")
     if PAGE_PARAMS:
@@ -765,7 +878,7 @@ def build(out_path: Path) -> None:
     add("")
 
     # 三、统一响应
-    add("## 三、统一响应结构")
+    add(f"## {ch['统一响应结构']}")
     add("")
     add("### 3.1 响应包体")
     add("")
@@ -789,7 +902,7 @@ def build(out_path: Path) -> None:
     add("")
 
     # 四、接口总览
-    add("## 四、接口总览")
+    add(f"## {ch['接口总览']}")
     add("")
     add("\n".join(
         table(
@@ -800,7 +913,7 @@ def build(out_path: Path) -> None:
     add("")
 
     # 五、接口详情
-    add("## 五、接口详情")
+    add(f"## {ch['接口详情']}")
     add("")
     for i, (cls, method, verb, path) in enumerate(sections, 1):
         add(f"### 5.{i} {api_name(method)}")
@@ -835,19 +948,92 @@ def build(out_path: Path) -> None:
         add("```")
         add("")
 
-    # 六、推送数据结构
-    add("## 六、推送数据结构")
+    # 5.x 数据集与字段字典（可选：配置 datasets 才有）
+    if DATASETS:
+        dict_idx = len(sections) + 1
+        add(f"### 5.{dict_idx} 数据集与字段字典")
+        add("")
+        sub = 1
+        resource = [d for d in DATASETS if (d.get("kind") or "resource") == "resource"]
+        metrics = [d for d in DATASETS if (d.get("kind") or "resource") == "metric"]
+        add(f"#### 5.{dict_idx}.{sub} 数据集清单")
+        add("")
+        if resource:
+            add("**资源型数据集**，走资源型全量与增量接口：")
+            add("")
+            add("\n".join(table(
+                ["标识", "名称", "说明"],
+                [(f"`{d['id']}`", d.get("name", ""), d.get("desc", "")) for d in resource],
+            )))
+            add("")
+        if metrics:
+            add("**指标型主题**，不写入变更流、无变更序号：")
+            add("")
+            add("\n".join(table(
+                ["标识", "名称", "形态", "是否支持拉取", "是否支持订阅推送"],
+                [(f"`{d['id']}`", d.get("name", ""), d.get("form", ""),
+                  d.get("pull", ""), d.get("push", "")) for d in metrics],
+            )))
+            add("")
+        sub += 1
+        if IDENTIFIERS:
+            add(f"#### 5.{dict_idx}.{sub} 标识约定")
+            add("")
+            id_rows = [tuple(r) if isinstance(r, (list, tuple)) else
+                       (r.get("name", ""), r.get("desc", "")) for r in IDENTIFIERS]
+            add("\n".join(table(["标识", "稳定性与用途"], id_rows)))
+            add("")
+            sub += 1
+        for d in DATASETS:
+            field_rows = dataset_field_rows(d)
+            if not field_rows and not d.get("semanticNotes"):
+                # 指标型数据集只进 5.x.1 清单，不再单独占一节
+                continue
+            add(f"#### 5.{dict_idx}.{sub} `{d['id']}` {d.get('name', '')}".rstrip())
+            add("")
+            if d.get("intro"):
+                add(str(d["intro"]))
+                add("")
+            if field_rows:
+                add("\n".join(table(["字段", "类型", "说明"], field_rows)))
+                add("")
+            if d.get("semanticNotes"):
+                add("**字段语义注意**：")
+                add("")
+                add("\n".join(table(
+                    ["字段", "易误解为", "实际含义"],
+                    [tuple(row) for row in d["semanticNotes"]],
+                )))
+                add("")
+            sub += 1
+
+    # 六、推送与回调
+    add(f"## {ch['推送与回调']}")
     add("")
     if not PUSH_TOPICS:
         add("本文档不涉及消息推送。")
         add("")
     else:
+        sub = 1
         add("订阅成功后，平台通过 HTTP POST 向登记的回调地址推送消息，报文格式为 `{\"payload\": {...}}`。")
         add("")
-        add("### 6.1 主题清单")
+        add(f"### 6.{sub} 主题清单")
         add("")
-        add("\n".join(table(["code", "主题", "说明"], [(c, n, d) for c, n, d, _ in PUSH_TOPICS])))
+        sub += 1
+        if len(PUSH_TOPICS[0]) >= 8:
+            # 扩展形态：(code, 名称, 说明, payload 类名, 报文形态, 触发时机, 单报文上限, 幂等键)
+            rows = [(t[0], t[1], t[4], t[5], t[6], t[7]) for t in PUSH_TOPICS]
+            add("\n".join(table(
+                ["标识", "名称", "报文形态", "触发时机", "单报文上限", "幂等键"], rows)))
+        else:
+            add("\n".join(table(["code", "主题", "说明"], [(c, n, d) for c, n, d, _ in PUSH_TOPICS])))
         add("")
+        if PUSH_RULES:
+            add(f"### 6.{sub} 订阅与投递规则")
+            add("")
+            add("\n".join(md_lines(PUSH_RULES)))
+            add("")
+            sub += 1
         # 结构相同的主题合并说明，避免重复表格
         groups: list[tuple[str, list]] = []
         for topic in PUSH_TOPICS:
@@ -855,13 +1041,14 @@ def build(out_path: Path) -> None:
                 groups[-1][1].append(topic)
             else:
                 groups.append((topic[3], [topic]))
-        for i, (cls_name, topics) in enumerate(groups, 1):
+        for cls_name, topics in groups:
             codes = [t[0] for t in topics]
             span = f"主题 {codes[0]}" if len(codes) == 1 else f"主题 {codes[0]}~{codes[-1]}"
-            add(f"### 6.{i + 1} {span} — {'、'.join(t[1] for t in topics)}")
+            add(f"### 6.{sub} {span} — {'、'.join(t[1] for t in topics)}")
             add("")
-            for code, name, desc, _ in topics:
-                add(f"- 主题 {code}（{name}）：{desc}。")
+            sub += 1
+            for topic in topics:
+                add(f"- 主题 {topic[0]}（{topic[1]}）：{topic[2]}。")
             add("")
             type_field = jl.CONFIG.get("pushTypeField") or "typeName"
             if len({t[3] for t in topics}) == 1 and len(topics) > 1:
@@ -883,9 +1070,15 @@ def build(out_path: Path) -> None:
             add(pretty({"payload": payload}))
             add("```")
             add("")
+        if PUSH_VERIFY:
+            add(f"### 6.{sub} 回调验签")
+            add("")
+            add("\n".join(md_lines(PUSH_VERIFY)))
+            add("")
+
 
     # 七、错误码
-    add("## 七、错误码")
+    add(f"## {ch['错误码']}")
     add("")
     if jl.CONFIG.get("errorCodeNote"):
         add(jl.CONFIG["errorCodeNote"])
@@ -898,9 +1091,16 @@ def build(out_path: Path) -> None:
     if not codes:
         add("| - | 暂无错误码定义 |")
     add("")
+    if RETRY_POLICY:
+        add("### 7.1 重试策略")
+        add("")
+        retry_rows = [tuple(r) if isinstance(r, (list, tuple)) else
+                      (r.get("scene", ""), r.get("policy", "")) for r in RETRY_POLICY]
+        add("\n".join(table(["场景", "约定"], retry_rows)))
+        add("")
 
     # 八、调用示例
-    add("## 八、调用示例")
+    add(f"## {ch['调用示例']}")
     add("")
     seen_controllers: set[str] = set()
     for cls, method, verb, path in sections:
@@ -917,8 +1117,37 @@ def build(out_path: Path) -> None:
         add("```")
         add("")
 
-    # 九、速查表
-    add("## 九、接口速查表")
+    # 联调清单 / 常见问题（可选）
+    if CHECKLIST:
+        add(f"## {ch['联调清单']}")
+        add("")
+        checklist_no = ch["联调清单"].split("、")[0]
+        for i, group in enumerate(CHECKLIST, 1):
+            add(f"### {checklist_no}.{i} {group.get('title', '')}".rstrip())
+            add("")
+            if group.get("intro"):
+                add(str(group["intro"]))
+                add("")
+            add("\n".join(table(
+                ["#", "场景", "预期"],
+                [tuple(row) for row in group.get("rows", [])],
+            )))
+            add("")
+    if FAQ:
+        add(f"## {ch['常见问题']}")
+        add("")
+        for item in FAQ:
+            if isinstance(item, dict):
+                q, a = item.get("q", ""), item.get("a", "")
+            else:
+                q, a = item[0], item[1]
+            add(f"**问：{q}**")
+            add("")
+            add(str(a))
+            add("")
+
+    # 速查表
+    add(f"## {ch['接口速查表']}")
     add("")
     add("\n".join(table(["序号", "接口", "方法", "路径"], [
         (str(i), api_name(m), verb, path) for i, (_, m, verb, path) in enumerate(sections, 1)
@@ -944,6 +1173,8 @@ def verify(content: str, expected: int) -> None:
     assert content.count("**响应字段**") == expected, "存在缺少响应字段表的接口"
     assert not re.search(r"\b(None|nan|NaN)\b", content), "文档中存在 Python 空值"
     assert content.count("|---|") >= expected, "存在缺少表格的接口"
+    if DATASETS:
+        assert "数据集与字段字典" in content, "配置了 datasets 但未生成数据集与字段字典"
     leaks = sorted(set(INTERNAL_MARKERS.findall(content)))
     assert not leaks, f"文档中出现内部标识：{leaks}（可在 api-doc.config.json 的 internalMarkers 中调整）"
 
