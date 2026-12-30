@@ -61,6 +61,7 @@ DEFAULT_CONFIG = {
     "pushTypeField": "typeName",
     "pushRules": [],                  # 6.x 订阅与投递规则（Markdown 行，原样输出）
     "pushCallbackVerify": [],         # 6.x 回调验签（Markdown 行，原样输出）
+    "pushMessageSections": [],        # 6.x 报文说明：[{title, lines}, ...]
     # —— 可选章节：未配置则整节不产出 ——
     "organization": [],               # 1.4 接口组织方式：[[形态, 接口, 数据集参数, 说明], ...]
     "organizationNote": "",           # 1.4 表前说明文字

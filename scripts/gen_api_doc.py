@@ -94,6 +94,7 @@ DATASETS: list = []            # 5.x 数据集与字段字典：[{id, name, desc
 IDENTIFIERS: list = []         # 5.x.2 标识约定：[[标识, 稳定性与用途], ...]
 PUSH_RULES: list[str] = []     # 6.x 订阅与投递规则（Markdown 行，原样输出）
 PUSH_VERIFY: list[str] = []    # 6.x 回调验签（Markdown 行，原样输出）
+PUSH_MESSAGE_SECTIONS: list = []  # 6.x 报文说明：[{title, lines}, ...]
 RETRY_POLICY: list = []        # 7.1 重试策略：[[场景, 策略], ...]
 CHECKLIST: list = []           # 九、联调清单：[{title, rows: [[编号, 场景, 预期], ...]}, ...]
 FAQ: list = []                 # 十、常见问题：[[问题, 回答], ...]
@@ -109,6 +110,7 @@ def reload_config() -> None:
     global ERROR_CODE_PATTERN, AUTH, PAGE_LIST_FIELD, PAGE_PARAMS, PAGE_START
     global INTERNAL_MARKERS, INTERNAL_REMARK_TAGS
     global ORGANIZATION, DATASETS, IDENTIFIERS, PUSH_RULES, PUSH_VERIFY
+    global PUSH_MESSAGE_SECTIONS
     global RETRY_POLICY, CHECKLIST, FAQ
     cfg = jl.CONFIG
     API_PREFIX = cfg.get("apiPrefix", "")
@@ -136,6 +138,7 @@ def reload_config() -> None:
     IDENTIFIERS = list(cfg.get("identifiers") or [])
     PUSH_RULES = list(cfg.get("pushRules") or [])
     PUSH_VERIFY = list(cfg.get("pushCallbackVerify") or [])
+    PUSH_MESSAGE_SECTIONS = list(cfg.get("pushMessageSections") or [])
     RETRY_POLICY = list(cfg.get("retryPolicy") or [])
     CHECKLIST = list(cfg.get("checklist") or [])
     FAQ = list(cfg.get("faq") or [])
@@ -1034,6 +1037,14 @@ def build(out_path: Path) -> None:
             add("\n".join(md_lines(PUSH_RULES)))
             add("")
             sub += 1
+        for section in PUSH_MESSAGE_SECTIONS:
+            title = section.get("title", "") if isinstance(section, dict) else ""
+            body = section.get("lines", []) if isinstance(section, dict) else section
+            add(f"### 6.{sub} {title}".rstrip())
+            add("")
+            add("\n".join(md_lines(body)))
+            add("")
+            sub += 1
         # 结构相同的主题合并说明，避免重复表格
         groups: list[tuple[str, list]] = []
         for topic in PUSH_TOPICS:
@@ -1042,6 +1053,9 @@ def build(out_path: Path) -> None:
             else:
                 groups.append((topic[3], [topic]))
         for cls_name, topics in groups:
+            if not cls_name:
+                # 主题未登记 payload 类型（报文在 6.x 报文说明中用文字描述）：不生成字段表与示例
+                continue
             codes = [t[0] for t in topics]
             span = f"主题 {codes[0]}" if len(codes) == 1 else f"主题 {codes[0]}~{codes[-1]}"
             add(f"### 6.{sub} {span} — {'、'.join(t[1] for t in topics)}")
