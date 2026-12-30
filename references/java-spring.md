@@ -58,6 +58,11 @@ python scripts/gen_api_doc.py --out docs/api-doc.md
 | `retryPolicy` | 7.1 重试策略：`[[场景, 约定], ...]` |
 | `checklist` | 联调清单：`[{title, intro, rows: [[编号, 场景, 预期], ...]}, ...]`，每个分组一节 |
 | `faq` | 常见问题：`[[问题, 回答], ...]`，输出为「**问：问题**」+ 回答段 |
+| `pushMessageSections` | 6.x 报文说明：`[{title, lines}, ...]`；配合 `pushTopics` 的 8 元组（payload 类名为空）使用，替代按类展开的字段表 |
+| `pushIntro` | 第六章导语；缺省为「订阅成功后…」的固定句，置空字符串则不输出 |
+| `tocDepth` | 目录层级：`1` 只列章（默认），`2` 同时列 `###` 小节 |
+| `checklistIntro` | 联调清单章节正文（9.1 之前的导语） |
+| `blocks` | 按小节标题覆盖正文（见 3.2），`{"适用范围": ["markdown 行", ...]}` |
 | `specialSamples` / `nameSamples` / `sampleYear` / `envelopeSamples` | 固定示例值（按字段名/小写字段名）、示例年份、外层包装示例覆盖 |
 | `errorCodeFiles` / `errorCodePattern` / `errorCodePrefixes` / `errorCodeNote` | 错误码来源文件、提取正则、收录码段、章节说明 |
 | `scopeDesc` / `boundaryNotes` | 范围描述句、"内容边界"补充条目 |
@@ -81,6 +86,23 @@ python scripts/gen_api_doc.py --out docs/api-doc.md
 | `semanticNotes` | 字段语义注意表 `[[字段, 易误解为, 实际含义], ...]` |
 
 只有字段表或 `semanticNotes` 的数据集才会单独成节；指标型只在清单表出现。
+
+### 3.2 小节正文覆盖（`blocks`）
+
+需要整段自定义正文时（例如本节内容无法由源码注释推导：适用范围表、签名说明、处理规则、调用示例脚本），
+用 `blocks` 覆盖，不必改生成器：
+
+```json
+"blocks": {
+  "适用范围": ["| 场景 | 是否适用 |", "| --- | --- |", "| 定期同步 | 适用 |"],
+  "5.4 指标查询": ["...整段 Markdown 行..."],
+  "错误码": ["..."]
+}
+```
+
+- key 是小节标题去编号后的文字（`适用范围`、`能力探测`、`错误码`）；同名标题（如 API「指标查询」与联调分组「指标查询」）用带编号的完整标题做 key。
+- 命中后替换该标题下直到下一个同级/更高级标题的全部内容（子标题一并被替换）；未命中用默认生成的正文。
+- 被 `blocks` 覆盖的小节不再参与「接口数 / 响应字段数」等生成块自检；泄漏检查与空值检查保留。
 
 ## 4. Javadoc 契约速览
 

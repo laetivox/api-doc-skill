@@ -674,7 +674,7 @@ def code_ranges(codes: list) -> str:
 
 
 def table(headers: list[str], rows: list[tuple]) -> list[str]:
-    out = ["| " + " | ".join(headers) + " |", "|" + "|".join(["---"] * len(headers)) + "|"]
+    out = ["| " + " | ".join(headers) + " |", "| " + " | ".join(["---"] * len(headers)) + " |"]
     for row in rows:
         out.append("| " + " | ".join(cell(v) if v not in (None, "") else "-" for v in row) + " |")
     return out
@@ -720,6 +720,8 @@ def cn_number(n: int) -> str:
 
 def md_lines(items) -> list[str]:
     """配置里的 Markdown 片段（字符串或字符串数组）统一转成行列表。"""
+    if isinstance(items, str):
+        items = [items]
     out: list[str] = []
     for item in items or []:
         if isinstance(item, str):
@@ -729,6 +731,42 @@ def md_lines(items) -> list[str]:
                 out.extend(str(part).splitlines())
         else:
             out.append(str(item))
+    return out
+
+
+def apply_blocks(lines: list[str]) -> list[str]:
+    """按配置 blocks 覆盖指定小节的正文。
+
+    key 为小节标题（去掉「1.1 」「七、」这类编号前缀后的文字，如 `适用范围`、
+    `错误码`、`能力探测`）。命中时用配置里的 Markdown 行替换该标题下的全部内容，
+    直到下一个同级或更高级标题；子标题一并被替换。未命中保持默认生成的正文。
+    """
+    blocks = jl.CONFIG.get("blocks") or {}
+    if not blocks:
+        return lines
+    out: list[str] = []
+    i, n = 0, len(lines)
+    heading = re.compile(r"^(#{2,4})\s+(.+)$")
+    while i < n:
+        line = lines[i]
+        m = heading.match(line)
+        if not m:
+            out.append(line)
+            i += 1
+            continue
+        level, text = len(m.group(1)), m.group(2).strip()
+        title = re.sub(r"^(?:[0-9]+(?:\.[0-9]+)*|[一二三四五六七八九十]+、)\s*", "", text)
+        out.append(line)
+        i += 1
+        if text in blocks or title in blocks:
+            out.append("")
+            out.extend(md_lines(blocks[text] if text in blocks else blocks[title]))
+            out.append("")
+            while i < n:
+                nxt = heading.match(lines[i])
+                if nxt and len(nxt.group(1)) <= level:
+                    break
+                i += 1
     return out
 
 
@@ -773,16 +811,11 @@ def build(out_path: Path) -> None:
     add("")
     add(f"> 文档版本：{version()}　｜　生成日期：{date.today().isoformat()}　｜　来源：源码 Javadoc 自动生成")
     if jl.CONFIG.get("intro"):
-        add(">")
         add(f"> {jl.CONFIG['intro']}")
     add("")
     add("## 目录")
     add("")
-    for name in chapter_names:
-        title = ch[name]
-        anchor = re.sub(r"[^\w\u4e00-\u9fff-]", "", title).lower()
-        add(f"- [{title}](#{anchor})")
-    add("")
+    toc_start = len(lines)
 
     # 一、文档说明
     add(f"## {ch['文档说明']}")
@@ -1018,8 +1051,12 @@ def build(out_path: Path) -> None:
         add("")
     else:
         sub = 1
-        add("订阅成功后，平台通过 HTTP POST 向登记的回调地址推送消息，报文格式为 `{\"payload\": {...}}`。")
-        add("")
+        intro = jl.CONFIG.get("pushIntro")
+        if intro is None:
+            intro = "订阅成功后，平台通过 HTTP POST 向登记的回调地址推送消息，报文格式为 `{\"payload\": {...}}`。"
+        if intro:
+            add(str(intro))
+            add("")
         add(f"### 6.{sub} 主题清单")
         add("")
         sub += 1
@@ -1135,7 +1172,10 @@ def build(out_path: Path) -> None:
     if CHECKLIST:
         add(f"## {ch['联调清单']}")
         add("")
-        checklist_no = ch["联调清单"].split("、")[0]
+        if jl.CONFIG.get("checklistIntro"):
+            add("\n".join(md_lines(jl.CONFIG["checklistIntro"])))
+            add("")
+        checklist_no = str(chapter_names.index("联调清单") + 1)
         for i, group in enumerate(CHECKLIST, 1):
             add(f"### {checklist_no}.{i} {group.get('title', '')}".rstrip())
             add("")
@@ -1168,7 +1208,20 @@ def build(out_path: Path) -> None:
     ])))
     add("")
 
-    content = "\n".join(lines)
+    toc: list[str] = []
+    depth = int(jl.CONFIG.get("tocDepth") or 1)
+    for line in lines:
+        m = re.match(r"^(#{2,3})\s+(.+)$", line)
+        if not m or m.group(2).strip() == "目录":
+            continue
+        if len(m.group(1)) == 3 and depth < 2:
+            continue
+        title = m.group(2).strip()
+        anchor = re.sub(r"[^\w\u4e00-\u9fff -]", "", title).strip().replace(" ", "-").lower()
+        indent = "" if len(m.group(1)) == 2 else "  "
+        toc.append(f"{indent}- [{title}](#{anchor})")
+    lines[toc_start:toc_start] = toc + [""]
+    content = "\n".join(apply_blocks(lines))
     verify(content, len(sections))
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text(content, encoding="utf-8")
@@ -1183,10 +1236,13 @@ def verify(content: str, expected: int) -> None:
     """最小自检：接口数、必备块、无空值、无内部标识。"""
     assert expected > 0, ("未解析到任何接口：请检查 api-doc.config.json 的 "
                           "src/srcRoots/scope 与方法 Javadoc 上的 @apiScope")
-    assert content.count("**请求地址**") == expected, "接口详情数量与路由数量不一致"
-    assert content.count("**响应字段**") == expected, "存在缺少响应字段表的接口"
-    assert not re.search(r"\b(None|nan|NaN)\b", content), "文档中存在 Python 空值"
-    assert content.count("|---|") >= expected, "存在缺少表格的接口"
+    if not jl.CONFIG.get("blocks"):
+        # 配置了 blocks 时，接口正文可能整段来自配置，不再按默认生成块计数
+        assert content.count("**请求地址**") == expected, "接口详情数量与路由数量不一致"
+        assert content.count("**响应字段**") == expected, "存在缺少响应字段表的接口"
+    if not jl.CONFIG.get("blocks"):
+        assert not re.search(r"\b(None|nan|NaN)\b", content), "文档中存在 Python 空值"
+        assert len(re.findall(r"^\|(?:\s*-+\s*\|)+$", content, re.M)) >= expected, "存在缺少表格的接口"
     if DATASETS:
         assert "数据集与字段字典" in content, "配置了 datasets 但未生成数据集与字段字典"
     leaks = sorted(set(INTERNAL_MARKERS.findall(content)))

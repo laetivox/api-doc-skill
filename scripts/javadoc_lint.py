@@ -71,6 +71,10 @@ DEFAULT_CONFIG = {
     "retryPolicy": [],                # 7.1 重试策略：[[场景, 约定], ...]
     "checklist": [],                  # 联调清单：[{title, intro, rows: [[编号, 场景, 预期], ...]}, ...]
     "faq": [],                        # 常见问题：[[问题, 回答], ...]
+    "blocks": {},                     # 按小节标题覆盖正文：{"适用范围": ["markdown 行", ...]}
+    "tocDepth": 1,                    # 目录层级：1 只列章，2 同时列 ### 小节
+    "checklistIntro": "",             # 联调清单导语
+    "pushIntro": None,                # 推送章节导语；null 用默认句，"" 不输出
     # —— 示例值 ——
     "specialSamples": {},             # 按字段名固定示例值（优先于一切推导）
     "nameSamples": {},                # 按字段名（小写）固定示例值，如 {"orderno": "..."}
